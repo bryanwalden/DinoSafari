@@ -2,6 +2,7 @@
 node_modules/
 dist/
 .astro/
+.wrangler/
 
 # Temporary verification & Python cache
 .tmp-verify/

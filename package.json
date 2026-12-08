@@ -9,7 +9,9 @@
     "preview": "astro preview",
     "typecheck": "tsc --noEmit",
     "verify": "node scripts/verify-safari.mjs",
-    "audio:generate": "python scripts/generate-dino-audio.py"
+    "audio:generate": "python scripts/generate-dino-audio.py",
+    "deploy": "wrangler deploy",
+    "cf:dev": "wrangler dev"
   },
   "dependencies": {
     "@astrojs/react": "^4.2.0",
@@ -20,6 +22,7 @@
   "devDependencies": {
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "typescript": "^5.8.2"
+    "typescript": "^5.8.2",
+    "wrangler": "^4.171.1"
   }
 }
