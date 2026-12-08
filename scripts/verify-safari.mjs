@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build as esbuild } from 'esbuild';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+const tmpBundlePath = path.join(rootDir, '.tmp-verify-logic.mjs');
+
+try {
+  // Bundle TypeScript modules cleanly via esbuild so extensionless TS imports resolve identically to Astro
+  await esbuild({
+    entryPoints: [
+      path.join(rootDir, 'src/data/dinosaurs.ts'),
+      path.join(rootDir, 'src/data/safariLogic.ts'),
+    ],
+    bundle: false,
+    format: 'esm',
+    platform: 'node',
+    target: 'node20',
+    outdir: path.join(rootDir, '.tmp-verify'),
+  });
+
+  // Load compiled temporary bundle with single-file bundle for safariLogic
+  await esbuild({
+    entryPoints: [path.join(rootDir, 'src/data/safariLogic.ts')],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: 'node20',
+    outfile: tmpBundlePath,
+  });
+
+  const { DINOSAURS } = await import(
+    pathToFileURL(path.join(rootDir, '.tmp-verify/dinosaurs.js')).href
+  );
+  const { pickNextEncounter, parseSavedProgress, getExplorerRank } = await import(
+    pathToFileURL(tmpBundlePath).href
+  );
+
+  // 1. Validate all 48 dinosaurs
+  assert.equal(DINOSAURS.length, 48, 'Expected exactly 48 dinosaur species');
+  const ids = new Set();
+  const groupCounts = {};
+  const hexColorRe = /^#[0-9a-fA-F]{6}$/;
+
+  for (const d of DINOSAURS) {
+    assert.ok(d.id && !ids.has(d.id), `Duplicate or empty id: ${d.id}`);
+    ids.add(d.id);
+    assert.ok(d.name.length > 0, `Empty name for ${d.id}`);
+    assert.ok(d.phonetic.length > 0, `Empty phonetic for ${d.id}`);
+    assert.match(
+      d.phonetic,
+      /^[a-z ]+$/,
+      `Phonetic must be space-separated lowercase words for TTS: ${d.id} -> ${d.phonetic}`
+    );
+    assert.equal(d.phonetic, d.phonetic.trim().replace(/\s+/g, ' '), `Phonetic has extra spacing: ${d.id}`);
+    assert.ok(d.clue.length > 0, `Empty clue for ${d.id}`);
+    assert.ok(d.fact.length > 0, `Empty fact for ${d.id}`);
+    assert.match(d.visualConfig.primaryColor, hexColorRe, `Invalid primaryColor for ${d.id}`);
+    assert.match(d.visualConfig.secondaryColor, hexColorRe, `Invalid secondaryColor for ${d.id}`);
+    assert.match(d.visualConfig.accentColor, hexColorRe, `Invalid accentColor for ${d.id}`);
+    assert.match(d.visualConfig.bellyColor, hexColorRe, `Invalid bellyColor for ${d.id}`);
+    groupCounts[d.group] = (groupCounts[d.group] || 0) + 1;
+  }
+
+  assert.deepEqual(groupCounts, {
+    carnivore: 12,
+    sauropod: 8,
+    ceratopsian: 8,
+    armored: 8,
+    hadrosaur: 6,
+    bizarre: 6,
+  });
+
+  // 2. Simulate 500 Explorer Mode encounters & 500 Dino Master encounters
+  for (let i = 0; i < 500; i++) {
+    const exp = pickNextEncounter([], [], 'explorer');
+    assert.equal(exp.choices.length, 4);
+    assert.equal(new Set(exp.choices.map((c) => c.id)).size, 4);
+    assert.ok(exp.choices.some((c) => c.id === exp.target.id));
+    const distractorGroups = exp.choices
+      .filter((c) => c.id !== exp.target.id)
+      .map((c) => c.group);
+    assert.ok(
+      distractorGroups.every((g) => g !== exp.target.group),
+      'Explorer mode must never pick same-group distractors'
+    );
+    assert.equal(
+      new Set(distractorGroups).size,
+      3,
+      'Explorer mode distractors must come from 3 distinct groups'
+    );
+
+    const mas = pickNextEncounter([], [], 'master');
+    assert.equal(mas.choices.length, 4);
+    assert.equal(new Set(mas.choices.map((c) => c.id)).size, 4);
+    assert.ok(mas.choices.some((c) => c.id === mas.target.id));
+    const sameGroupCount = mas.choices.filter(
+      (c) => c.id !== mas.target.id && c.group === mas.target.group
+    ).length;
+    assert.ok(
+      sameGroupCount === 1 || sameGroupCount === 2,
+      `Dino Master mode expected 1 or 2 same-group distractors, got ${sameGroupCount}`
+    );
+  }
+
+  // 3. Persistence migration & sanitization tests
+  const emptyParsed = parseSavedProgress(null);
+  assert.deepEqual(emptyParsed.discovered, []);
+  assert.deepEqual(emptyParsed.firstTryIds, []);
+  assert.equal(emptyParsed.bestStreak, 0);
+  assert.equal(emptyParsed.voiceURI, '');
+
+  const legacyPayload = JSON.stringify({
+    discovered: ['tyrannosaurus', 'invalid_id', 'tyrannosaurus'],
+    encounters: { tyrannosaurus: 3, bogus: 99 },
+    muted: true,
+    difficulty: 'master',
+    voiceURI: 'Microsoft William Online (Natural) - English (Australia)',
+  });
+  const migrated = parseSavedProgress(legacyPayload);
+  assert.deepEqual(migrated.discovered, ['tyrannosaurus']);
+  assert.deepEqual(migrated.encounters, { tyrannosaurus: 3 });
+  assert.deepEqual(migrated.firstTryIds, []);
+  assert.equal(migrated.bestStreak, 0);
+  assert.equal(migrated.muted, true);
+  assert.equal(migrated.difficulty, 'master');
+  assert.equal(migrated.voiceURI, 'Microsoft William Online (Natural) - English (Australia)');
+
+  const corruptParsed = parseSavedProgress('{not valid json');
+  assert.deepEqual(corruptParsed.discovered, []);
+
+  // 4. Explorer rank milestone boundaries
+  assert.equal(getExplorerRank(0).title, 'Hatchling Spotter');
+  assert.equal(getExplorerRank(8).title, 'Trail Tracker');
+  assert.equal(getExplorerRank(18).title, 'Jungle Explorer');
+  assert.equal(getExplorerRank(30).title, 'Fossil Hunter');
+  assert.equal(getExplorerRank(42).title, 'Apex Dino Master');
+  assert.equal(getExplorerRank(48).progressPct, 100);
+
+  // 5. Static build output, pre-rendered MP3 assets, & zero external URL check
+  const builtHtmlPath = path.join(rootDir, 'dist/dino-safari/index.html');
+  assert.ok(fs.existsSync(builtHtmlPath), 'dist/dino-safari/index.html must exist');
+  const html = fs.readFileSync(builtHtmlPath, 'utf8');
+  const htmlUrls = (html.match(/https?:\/\/[^\s"'<>]+/gi) || []).filter(
+    (u) => !u.startsWith('http://www.w3.org/2000/svg')
+  );
+  assert.deepEqual(htmlUrls, [], 'Built HTML must contain zero external URLs');
+
+  const uiClips = ['welcome', 'rustle', 'retry_1', 'retry_2', 'retry_3'];
+  for (const rootAudioBase of [
+    path.join(rootDir, 'public/audio/dino-safari'),
+    path.join(rootDir, 'dist/audio/dino-safari'),
+  ]) {
+    for (const d of DINOSAURS) {
+      const nameMp3 = path.join(rootAudioBase, 'names', `${d.id}.mp3`);
+      const factMp3 = path.join(rootAudioBase, 'facts', `${d.id}.mp3`);
+      assert.ok(fs.existsSync(nameMp3), `Missing MP3: ${nameMp3}`);
+      assert.ok(fs.existsSync(factMp3), `Missing MP3: ${factMp3}`);
+      assert.ok(fs.statSync(nameMp3).size > 2048, `MP3 too small: ${nameMp3}`);
+      assert.ok(fs.statSync(factMp3).size > 2048, `MP3 too small: ${factMp3}`);
+    }
+    for (const clip of uiClips) {
+      const uiMp3 = path.join(rootAudioBase, 'ui', `${clip}.mp3`);
+      assert.ok(fs.existsSync(uiMp3), `Missing UI MP3: ${uiMp3}`);
+      assert.ok(fs.statSync(uiMp3).size > 2048, `UI MP3 too small: ${uiMp3}`);
+    }
+  }
+
+  console.log('Dino Safari verification passed: 48 species, 1000 encounter simulations, 101 neural MP3 clips (public + dist), persistence migration, ranks, and static bundle checks OK.');
+} finally {
+  fs.rmSync(tmpBundlePath, { force: true });
+  fs.rmSync(path.join(rootDir, '.tmp-verify'), { recursive: true, force: true });
+}

@@ -1,0 +1,16 @@
+# Dependencies & build output
+node_modules/
+dist/
+.astro/
+
+# Temporary verification & Python cache
+.tmp-verify/
+.tmp-verify-logic.mjs
+__pycache__/
+*.pyc
+
+# Environment & OS files
+.env
+.env.*
+.DS_Store
+Thumbs.db

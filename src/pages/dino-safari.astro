@@ -1,0 +1,25 @@
+---
+import { DinoSafariGame } from '../components/DinoSafariGame';
+import '../styles/dino-safari.css';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dino Safari — Jungle Dinosaur Identification Game</title>
+    <meta
+      name="description"
+      content="An interactive on-rails jungle dinosaur safari game with 48 procedural dinosaurs, spoken names, and a discoverable Field Guide."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23064e3b'/%3E%3Cpath d='M16 44c4-14 14-24 28-24 6 0 10 3 10 7 0 5-5 7-11 7h-7v10h-6V35h-6v9h-8z' fill='%23fde047'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <DinoSafariGame client:load />
+  </body>
+</html>
