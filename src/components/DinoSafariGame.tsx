@@ -12,30 +12,16 @@ import type { DinoMood } from './DinoRenderer';
 import { FieldGuideModal } from './FieldGuideModal';
 import { JungleScene, type ScenePhase } from './JungleCanvas';
 import {
-  getDefaultVoice,
-  getEnglishVoices,
   preloadEncounterAudio,
   preloadUIAudio,
-  setPreferredVoiceURI,
   speakChoiceSequence,
+  speakClueFeedback,
   speakCorrectFeedback,
-  speakRetryFeedback,
-  speakText,
   speakUI,
+  speakWrongGuessFeedback,
   stopSpeech,
-  subscribeVoicesChanged,
   warmSpeechEngine,
 } from './SpeechEngine';
-
-function formatVoiceLabel(v: SpeechSynthesisVoice): string {
-  const shortName = v.name
-    .replace(/^Microsoft\s+/i, '')
-    .replace(/^Google\s+/i, '')
-    .replace(/\s+Online\s+\(Natural\)\s*-\s*English.*$/i, ' Natural')
-    .replace(/\s+-\s+English.*$/i, '')
-    .trim();
-  return `${shortName} (${v.lang})`;
-}
 
 const STORAGE_KEY = 'dino_safari_progress_v1';
 
@@ -96,7 +82,6 @@ export const DinoSafariGame: React.FC = () => {
   const [isNewDiscovery, setIsNewDiscovery] = useState(false);
   const [clueActive, setClueActive] = useState(false);
   const [encounterCount, setEncounterCount] = useState(0);
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
 
   const biomeIndex = Math.floor(encounterCount / 2) % 4;
   const recentIdsRef = useRef<string[]>([]);
@@ -137,7 +122,6 @@ export const DinoSafariGame: React.FC = () => {
   useEffect(() => {
     const loaded = loadProgress();
     setProgress(loaded);
-    setPreferredVoiceURI(loaded.voiceURI);
     setHydrated(true);
 
     const audio = new AudioEngine();
@@ -146,13 +130,8 @@ export const DinoSafariGame: React.FC = () => {
 
     warmSpeechEngine();
     preloadUIAudio();
-    setVoices(getEnglishVoices());
-    const unsubVoices = subscribeVoicesChanged(() => {
-      setVoices(getEnglishVoices());
-    });
 
     return () => {
-      unsubVoices();
       stopSpeech();
       audio.stopAmbient();
     };
@@ -163,7 +142,6 @@ export const DinoSafariGame: React.FC = () => {
     if (!hydrated) return;
     saveProgress(progress);
     audioRef.current?.setMuted(progress.muted);
-    setPreferredVoiceURI(progress.voiceURI);
   }, [progress, hydrated]);
 
   // Setup JungleCanvas & animation loop
@@ -257,7 +235,7 @@ export const DinoSafariGame: React.FC = () => {
       progress.discovered,
       progress.difficulty
     );
-    recentIdsRef.current = [...recentIdsRef.current, next.target.id].slice(-10);
+    recentIdsRef.current = [...recentIdsRef.current, next.target.id].slice(-18);
     pendingEncounterRef.current = next;
     preloadEncounterAudio(
       next.choices.map((c) => c.id),
@@ -296,7 +274,7 @@ export const DinoSafariGame: React.FC = () => {
           );
         pendingEncounterRef.current = null;
         if (!recentIdsRef.current.includes(next.target.id)) {
-          recentIdsRef.current = [...recentIdsRef.current, next.target.id].slice(-10);
+          recentIdsRef.current = [...recentIdsRef.current, next.target.id].slice(-18);
         }
 
         preloadEncounterAudio(
@@ -414,6 +392,7 @@ export const DinoSafariGame: React.FC = () => {
       if (nextMuted) {
         encounterGenRef.current++;
         stopSpeech();
+        audioRef.current?.stopDanceGroove();
         setSpeakingIndex(null);
         setIsReadingSequence(false);
       } else {
@@ -500,16 +479,15 @@ export const DinoSafariGame: React.FC = () => {
           }, 3500);
         });
       } else {
-        // Gentle, encouraging non-punishing feedback
+        // Gentle, encouraging non-punishing feedback using sequential MP3 clips
         setStreak(0);
         audioRef.current?.playWrong();
         setDinoMood('shy');
         setWrongIds((prev) => [...prev, choice.id]);
         setFeedbackHint(`Good try! That name was ${choice.name}. Let's look closer!`);
 
-        void speakRetryFeedback({
+        void speakWrongGuessFeedback(choice.id, choice.phonetic, {
           muted: progress.muted,
-          fallbackText: `Good try! That's ${choice.phonetic}. Let's look closer!`,
           onEnd: () => {
             setDinoMood((curr) => (curr === 'shy' ? 'idle' : curr));
           },
@@ -551,7 +529,7 @@ export const DinoSafariGame: React.FC = () => {
 
     setSpeakingIndex(null);
     setIsReadingSequence(false);
-    void speakText(activeDino.clue, {
+    void speakClueFeedback(activeDino.id, activeDino.clue, {
       muted: progress.muted,
       onEnd: () => setClueActive(false),
     });
@@ -628,18 +606,6 @@ export const DinoSafariGame: React.FC = () => {
     }));
   }, []);
 
-  const handleVoiceChange = useCallback(
-    (e: React.ChangeEvent<HTMLSelectElement>) => {
-      const nextURI = e.target.value;
-      setPreferredVoiceURI(nextURI);
-      setProgress((prev) => ({ ...prev, voiceURI: nextURI }));
-      speakText("G'day explorer! Let's spot some wild dinosaurs!", {
-        muted: false,
-      });
-    },
-    []
-  );
-
   // Keyboard shortcuts: 1-4 choices, R replay readout, Space advance/start
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -696,11 +662,6 @@ export const DinoSafariGame: React.FC = () => {
 
   const activeMeta = activeDino ? GROUP_META[activeDino.group] : null;
   const rank = getExplorerRank(progress.discovered.length);
-  const defaultVoice = getDefaultVoice();
-  const activeVoiceURI =
-    voices.some((v) => v.voiceURI === progress.voiceURI)
-      ? progress.voiceURI
-      : defaultVoice?.voiceURI || '';
 
   return (
     <div className="safari-root">
@@ -747,21 +708,6 @@ export const DinoSafariGame: React.FC = () => {
             >
               {progress.difficulty === 'master' ? '🦕 Dino Master' : '🌿 Explorer'}
             </button>
-
-            {voices.length > 0 && (
-              <select
-                className="hud-voice-select"
-                aria-label="Safari guide voice"
-                value={activeVoiceURI}
-                onChange={handleVoiceChange}
-              >
-                {voices.map((v) => (
-                  <option key={v.voiceURI} value={v.voiceURI}>
-                    🎙️ {formatVoiceLabel(v)}
-                  </option>
-                ))}
-              </select>
-            )}
 
             <button
               type="button"
@@ -983,6 +929,10 @@ export const DinoSafariGame: React.FC = () => {
         encounters={progress.encounters}
         muted={progress.muted}
         onPlayDinoCall={(dino) => audioRef.current?.playDinoCall(dino)}
+        onFeedSound={() => audioRef.current?.playFeedSound()}
+        onRoarSound={(dino) => audioRef.current?.playRoarSound(dino)}
+        onStartDance={() => audioRef.current?.startDanceGroove()}
+        onStopDance={() => audioRef.current?.stopDanceGroove()}
         onResetProgress={handleResetProgress}
       />
     </div>

@@ -7,6 +7,8 @@ export class AudioEngine {
   private noiseBuffer: AudioBuffer | null = null;
   private ambientTimer: number | null = null;
   private ambientRunning = false;
+  private danceTimer: number | null = null;
+  private danceStep = 0;
   private muted = false;
 
   public unlock(): void {
@@ -31,6 +33,9 @@ export class AudioEngine {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) {
+      this.stopDanceGroove();
+    }
     if (this.ctx && this.masterGain) {
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
@@ -107,6 +112,7 @@ export class AudioEngine {
 
   public stopAmbient(): void {
     this.ambientRunning = false;
+    this.stopDanceGroove();
     if (this.ambientTimer !== null) {
       window.clearTimeout(this.ambientTimer);
       this.ambientTimer = null;
@@ -550,5 +556,213 @@ export class AudioEngine {
     g.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.38);
+  }
+
+  /**
+   * Procedural snack munch + happy chime for the Interactive Stage "Feed" action.
+   */
+  public playFeedSound(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // 3 crisp crunch bursts
+    if (this.noiseBuffer) {
+      for (let i = 0; i < 3; i++) {
+        const t = now + i * 0.14;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1150 + i * 180, t);
+        filter.Q.value = 1.8;
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(0.24, t + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.masterGain);
+        src.start(t, (i * 0.25) % 1.2, 0.11);
+      }
+    }
+
+    // Happy marimba gulp chime following the munches
+    const notes = [523.25, 659.25, 783.99];
+    notes.forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + 0.38 + idx * 0.085;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.14, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  }
+
+  /**
+   * Procedural full dinosaur roar/rumble for the Interactive Stage "Roar" action.
+   */
+  public playRoarSound(dino?: Dinosaur): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const scale = dino?.visualConfig.scale ?? 1.0;
+
+    // Larger species get deeper resonant roars; smaller ones get sharper barks/chirps
+    const baseFreq =
+      dino?.group === 'sauropod'
+        ? Math.max(58, 92 - scale * 16)
+        : dino?.group === 'bizarre' && scale < 0.85
+          ? 240
+          : Math.max(76, 175 - scale * 55);
+
+    // 1. Chest sub-rumble + sawtooth growl sweep
+    const growlOsc = this.ctx.createOscillator();
+    const subOsc = this.ctx.createOscillator();
+    const roarFilter = this.ctx.createBiquadFilter();
+    const growlGain = this.ctx.createGain();
+
+    growlOsc.type = 'sawtooth';
+    growlOsc.frequency.setValueAtTime(baseFreq * 1.18, now);
+    growlOsc.frequency.linearRampToValueAtTime(baseFreq * 1.48, now + 0.14);
+    growlOsc.frequency.exponentialRampToValueAtTime(baseFreq * 0.56, now + 0.92);
+
+    subOsc.type = 'triangle';
+    subOsc.frequency.setValueAtTime(baseFreq * 0.55, now);
+    subOsc.frequency.exponentialRampToValueAtTime(Math.max(38, baseFreq * 0.36), now + 0.9);
+
+    roarFilter.type = 'lowpass';
+    roarFilter.frequency.setValueAtTime(340, now);
+    roarFilter.frequency.linearRampToValueAtTime(860, now + 0.18);
+    roarFilter.frequency.exponentialRampToValueAtTime(190, now + 0.94);
+    roarFilter.Q.value = 3.2;
+
+    growlGain.gain.setValueAtTime(0.0001, now);
+    growlGain.gain.linearRampToValueAtTime(0.32, now + 0.08);
+    growlGain.gain.setValueAtTime(0.28, now + 0.38);
+    growlGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
+
+    growlOsc.connect(roarFilter);
+    subOsc.connect(roarFilter);
+    roarFilter.connect(growlGain);
+    growlGain.connect(this.masterGain);
+
+    growlOsc.start(now);
+    subOsc.start(now);
+    growlOsc.stop(now + 0.98);
+    subOsc.stop(now + 0.98);
+
+    // 2. Breath / wind roar noise burst
+    if (this.noiseBuffer) {
+      const nSrc = this.ctx.createBufferSource();
+      nSrc.buffer = this.noiseBuffer;
+
+      const nf = this.ctx.createBiquadFilter();
+      nf.type = 'bandpass';
+      nf.frequency.setValueAtTime(520, now);
+      nf.frequency.linearRampToValueAtTime(920, now + 0.22);
+      nf.frequency.exponentialRampToValueAtTime(310, now + 0.9);
+      nf.Q.value = 1.1;
+
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, now);
+      ng.gain.linearRampToValueAtTime(0.22, now + 0.1);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+
+      nSrc.connect(nf);
+      nf.connect(ng);
+      ng.connect(this.masterGain);
+      nSrc.start(now, 0.05, 0.94);
+    }
+  }
+
+  /**
+   * Starts an upbeat 120 BPM jungle marimba + bongo groove for the Dance action.
+   */
+  public startDanceGroove(): void {
+    this.stopDanceGroove();
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+
+    this.danceStep = 0;
+    const melody = [392.0, 440.0, 523.25, 587.33, 659.25, 587.33, 523.25, 440.0];
+
+    const tick = () => {
+      if (this.muted || !this.ctx || !this.masterGain || this.danceTimer === null) return;
+      const now = this.ctx.currentTime;
+      const step = this.danceStep % 8;
+
+      // Bongo / bass thump on beats (even steps)
+      if (step % 2 === 0) {
+        const kick = this.ctx.createOscillator();
+        const kGain = this.ctx.createGain();
+        kick.type = 'sine';
+        const punch = step === 0 || step === 4 ? 145 : 185;
+        kick.frequency.setValueAtTime(punch, now);
+        kick.frequency.exponentialRampToValueAtTime(62, now + 0.11);
+        kGain.gain.setValueAtTime(0.0001, now);
+        kGain.gain.linearRampToValueAtTime(0.18, now + 0.01);
+        kGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+        kick.connect(kGain);
+        kGain.connect(this.masterGain);
+        kick.start(now);
+        kick.stop(now + 0.15);
+      }
+
+      // Light shaker / rim click on off-beats
+      if (step % 2 === 1 && this.noiseBuffer) {
+        const sSrc = this.ctx.createBufferSource();
+        sSrc.buffer = this.noiseBuffer;
+        const hp = this.ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 3200;
+        const sg = this.ctx.createGain();
+        sg.gain.setValueAtTime(0.0001, now);
+        sg.gain.linearRampToValueAtTime(0.045, now + 0.008);
+        sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
+        sSrc.connect(hp);
+        hp.connect(sg);
+        sg.connect(this.masterGain);
+        sSrc.start(now, (step * 0.13) % 1.4, 0.06);
+      }
+
+      // Cheerful jungle marimba pattern
+      const noteFreq = melody[step];
+      const marimba = this.ctx.createOscillator();
+      const mGain = this.ctx.createGain();
+      marimba.type = 'triangle';
+      marimba.frequency.setValueAtTime(noteFreq, now);
+      mGain.gain.setValueAtTime(0.0001, now);
+      mGain.gain.linearRampToValueAtTime(step % 2 === 0 ? 0.11 : 0.08, now + 0.012);
+      mGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+      marimba.connect(mGain);
+      mGain.connect(this.masterGain);
+      marimba.start(now);
+      marimba.stop(now + 0.21);
+
+      this.danceStep++;
+    };
+
+    // 250ms = eighth note at 120 BPM
+    this.danceTimer = window.setInterval(tick, 250);
+    tick();
+  }
+
+  public stopDanceGroove(): void {
+    if (this.danceTimer !== null) {
+      window.clearInterval(this.danceTimer);
+      this.danceTimer = null;
+    }
+    this.danceStep = 0;
   }
 }

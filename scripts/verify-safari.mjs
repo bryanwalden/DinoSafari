@@ -11,15 +11,12 @@ const tmpBundlePath = path.join(rootDir, '.tmp-verify-logic.mjs');
 try {
   // Bundle TypeScript modules cleanly via esbuild so extensionless TS imports resolve identically to Astro
   await esbuild({
-    entryPoints: [
-      path.join(rootDir, 'src/data/dinosaurs.ts'),
-      path.join(rootDir, 'src/data/safariLogic.ts'),
-    ],
-    bundle: false,
+    entryPoints: [path.join(rootDir, 'src/data/dinosaurs.ts')],
+    bundle: true,
     format: 'esm',
     platform: 'node',
     target: 'node20',
-    outdir: path.join(rootDir, '.tmp-verify'),
+    outfile: path.join(rootDir, '.tmp-verify/dinosaurs.mjs'),
   });
 
   // Load compiled temporary bundle with single-file bundle for safariLogic
@@ -33,14 +30,14 @@ try {
   });
 
   const { DINOSAURS } = await import(
-    pathToFileURL(path.join(rootDir, '.tmp-verify/dinosaurs.js')).href
+    pathToFileURL(path.join(rootDir, '.tmp-verify/dinosaurs.mjs')).href
   );
   const { pickNextEncounter, parseSavedProgress, getExplorerRank } = await import(
     pathToFileURL(tmpBundlePath).href
   );
 
-  // 1. Validate all 48 dinosaurs
-  assert.equal(DINOSAURS.length, 48, 'Expected exactly 48 dinosaur species');
+  // 1. Validate all 148 dinosaurs
+  assert.equal(DINOSAURS.length, 148, 'Expected exactly 148 dinosaur species');
   const ids = new Set();
   const groupCounts = {};
   const hexColorRe = /^#[0-9a-fA-F]{6}$/;
@@ -66,12 +63,12 @@ try {
   }
 
   assert.deepEqual(groupCounts, {
-    carnivore: 12,
-    sauropod: 8,
-    ceratopsian: 8,
-    armored: 8,
-    hadrosaur: 6,
-    bizarre: 6,
+    carnivore: 36,
+    sauropod: 24,
+    ceratopsian: 24,
+    armored: 26,
+    hadrosaur: 20,
+    bizarre: 18,
   });
 
   // 2. Simulate 500 Explorer Mode encounters & 500 Dino Master encounters
@@ -132,13 +129,14 @@ try {
   const corruptParsed = parseSavedProgress('{not valid json');
   assert.deepEqual(corruptParsed.discovered, []);
 
-  // 4. Explorer rank milestone boundaries
+  // 4. Explorer rank milestone boundaries (scaled to 148 species)
   assert.equal(getExplorerRank(0).title, 'Hatchling Spotter');
-  assert.equal(getExplorerRank(8).title, 'Trail Tracker');
-  assert.equal(getExplorerRank(18).title, 'Jungle Explorer');
-  assert.equal(getExplorerRank(30).title, 'Fossil Hunter');
-  assert.equal(getExplorerRank(42).title, 'Apex Dino Master');
-  assert.equal(getExplorerRank(48).progressPct, 100);
+  assert.equal(getExplorerRank(15).title, 'Trail Tracker');
+  assert.equal(getExplorerRank(40).title, 'Jungle Explorer');
+  assert.equal(getExplorerRank(75).title, 'Fossil Hunter');
+  assert.equal(getExplorerRank(115).title, 'Dino Legend');
+  assert.equal(getExplorerRank(148).title, 'Apex Dino Master');
+  assert.equal(getExplorerRank(148).progressPct, 100);
 
   // 5. Static build output, pre-rendered MP3 assets, & zero external URL check
   const builtHtmlPath = path.join(rootDir, 'dist/dino-safari/index.html');
@@ -149,7 +147,16 @@ try {
   );
   assert.deepEqual(htmlUrls, [], 'Built HTML must contain zero external URLs');
 
-  const uiClips = ['welcome', 'rustle', 'retry_1', 'retry_2', 'retry_3'];
+  const uiClips = [
+    'welcome',
+    'rustle',
+    'retry_1',
+    'retry_2',
+    'retry_3',
+    'wrong_prefix',
+    'wrong_suffix',
+    'rank_up',
+  ];
   for (const rootAudioBase of [
     path.join(rootDir, 'public/audio/dino-safari'),
     path.join(rootDir, 'dist/audio/dino-safari'),
@@ -157,10 +164,13 @@ try {
     for (const d of DINOSAURS) {
       const nameMp3 = path.join(rootAudioBase, 'names', `${d.id}.mp3`);
       const factMp3 = path.join(rootAudioBase, 'facts', `${d.id}.mp3`);
+      const clueMp3 = path.join(rootAudioBase, 'clues', `${d.id}.mp3`);
       assert.ok(fs.existsSync(nameMp3), `Missing MP3: ${nameMp3}`);
       assert.ok(fs.existsSync(factMp3), `Missing MP3: ${factMp3}`);
+      assert.ok(fs.existsSync(clueMp3), `Missing MP3: ${clueMp3}`);
       assert.ok(fs.statSync(nameMp3).size > 2048, `MP3 too small: ${nameMp3}`);
       assert.ok(fs.statSync(factMp3).size > 2048, `MP3 too small: ${factMp3}`);
+      assert.ok(fs.statSync(clueMp3).size > 2048, `MP3 too small: ${clueMp3}`);
     }
     for (const clip of uiClips) {
       const uiMp3 = path.join(rootAudioBase, 'ui', `${clip}.mp3`);
@@ -169,7 +179,7 @@ try {
     }
   }
 
-  console.log('Dino Safari verification passed: 48 species, 1000 encounter simulations, 101 neural MP3 clips (public + dist), persistence migration, ranks, and static bundle checks OK.');
+  console.log('Dino Safari verification passed: 148 species, 1000 encounter simulations, 452 neural MP3 clips (public + dist), persistence migration, ranks, and static bundle checks OK.');
 } finally {
   fs.rmSync(tmpBundlePath, { force: true });
   fs.rmSync(path.join(rootDir, '.tmp-verify'), { recursive: true, force: true });

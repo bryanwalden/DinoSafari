@@ -1,6 +1,6 @@
 import type { Dinosaur, VisualConfig } from '../data/dinosaurs';
 
-export type DinoMood = 'idle' | 'happy' | 'shy';
+export type DinoMood = 'idle' | 'happy' | 'shy' | 'eating' | 'roaring' | 'dancing';
 
 export interface DrawDinosaurOptions {
   x: number;
@@ -63,6 +63,8 @@ interface PoseState {
   crouchY: number;
   blink: boolean;
   jawOpen: number;
+  bodyRock: number;
+  bodyLeanX: number;
 }
 
 function computePose(time: number, mood: DinoMood, reducedMotion: boolean): PoseState {
@@ -70,12 +72,14 @@ function computePose(time: number, mood: DinoMood, reducedMotion: boolean): Pose
     return {
       breath: 0,
       tailSway: 0,
-      headBob: mood === 'happy' ? -4 : 0,
-      headTilt: mood === 'shy' ? -0.14 : 0,
-      bodyBounceY: mood === 'happy' ? -6 : 0,
+      headBob: mood === 'happy' ? -4 : mood === 'eating' ? 10 : mood === 'roaring' ? -8 : 0,
+      headTilt: mood === 'shy' ? -0.14 : mood === 'eating' ? 0.14 : mood === 'roaring' ? -0.16 : 0,
+      bodyBounceY: mood === 'happy' ? -6 : mood === 'dancing' ? -8 : 0,
       crouchY: mood === 'shy' ? 14 : 0,
       blink: false,
-      jawOpen: mood === 'happy' ? 0.16 : 0,
+      jawOpen: mood === 'happy' ? 0.16 : mood === 'roaring' ? 0.88 : mood === 'eating' ? 0.45 : 0,
+      bodyRock: 0,
+      bodyLeanX: mood === 'eating' ? 8 : mood === 'roaring' ? -6 : 0,
     };
   }
   const breath = Math.sin(time * 2.3);
@@ -88,6 +92,9 @@ function computePose(time: number, mood: DinoMood, reducedMotion: boolean): Pose
   let bodyBounceY = 0;
   let crouchY = 0;
   let jawOpen = 0;
+  let bodyRock = 0;
+  let bodyLeanX = 0;
+  let finalTailSway = tailSway;
 
   if (mood === 'happy') {
     bodyBounceY = -Math.abs(Math.sin(time * 7.5)) * 14;
@@ -98,9 +105,48 @@ function computePose(time: number, mood: DinoMood, reducedMotion: boolean): Pose
     crouchY = 16 + Math.sin(time * 3.5) * 3;
     headTilt = -0.18 + Math.sin(time * 2.8) * 0.05;
     headBob = 6;
+  } else if (mood === 'eating') {
+    const chomp = Math.sin(time * 10.5);
+    bodyLeanX = 12 + Math.sin(time * 5.25) * 4;
+    bodyRock = 0.055 + Math.sin(time * 5.25) * 0.035;
+    headBob = 14 + chomp * 8;
+    headTilt = 0.22 + chomp * 0.14;
+    jawOpen = Math.max(0.05, 0.36 + chomp * 0.42);
+    finalTailSway = Math.sin(time * 6.5) * 1.4;
+    bodyBounceY = -Math.abs(Math.sin(time * 5.25)) * 4;
+  } else if (mood === 'roaring') {
+    const shake = Math.sin(time * 28);
+    bodyLeanX = -8 + shake * 1.5;
+    bodyRock = -0.075 + Math.sin(time * 7) * 0.015;
+    headBob = -10 + shake * 2.5;
+    headTilt = -0.22 + Math.sin(time * 9) * 0.04;
+    jawOpen = 0.85 + Math.abs(Math.sin(time * 18)) * 0.18;
+    bodyBounceY = -5 + Math.sin(time * 14) * 2;
+    finalTailSway = Math.sin(time * 8) * 1.6;
+  } else if (mood === 'dancing') {
+    // Synced to ~120 BPM groove (2 beats per second)
+    const beat = time * Math.PI * 4;
+    bodyBounceY = -Math.abs(Math.sin(beat)) * 18;
+    bodyRock = Math.sin(beat * 0.5) * 0.075;
+    bodyLeanX = Math.sin(beat * 0.5) * 7;
+    headBob = Math.sin(beat) * 7 - 2;
+    headTilt = Math.sin(beat * 0.5 + 0.4) * 0.12;
+    finalTailSway = Math.sin(beat * 0.5) * 2.1;
+    jawOpen = 0.12 + Math.max(0, Math.sin(beat)) * 0.18;
   }
 
-  return { breath, tailSway, headBob, headTilt, bodyBounceY, crouchY, blink, jawOpen };
+  return {
+    breath,
+    tailSway: finalTailSway,
+    headBob,
+    headTilt,
+    bodyBounceY,
+    crouchY,
+    blink,
+    jawOpen,
+    bodyRock,
+    bodyLeanX,
+  };
 }
 
 /**
@@ -205,7 +251,13 @@ function renderToContext(
   const totalScale = fitScale * (0.76 + (cfg.scale - 0.62) * 0.62);
 
   ctx.save();
-  ctx.translate(x + width * 0.5, y + height * 0.52 + pose.bodyBounceY + pose.crouchY);
+  ctx.translate(
+    x + width * 0.5 + pose.bodyLeanX,
+    y + height * 0.52 + pose.bodyBounceY + pose.crouchY
+  );
+  if (pose.bodyRock !== 0) {
+    ctx.rotate(pose.bodyRock);
+  }
   ctx.scale(totalScale, totalScale);
 
   switch (cfg.bodyPlan) {
@@ -608,7 +660,7 @@ function drawTheropod(
   ctx.closePath();
   ctx.fill();
 
-  // Feathered tail fan for raptors & Oviraptor
+  // Feathered tail fan, ribbon feathers, or striped fluffy tail
   if (cfg.tailStyle === 'feathered_fan') {
     ctx.fillStyle = cfg.accentColor;
     ctx.beginPath();
@@ -617,10 +669,37 @@ function drawTheropod(
     ctx.quadraticCurveTo(hipX - tailLen - 12, tailTipY + 18, hipX - tailLen + 26, tailTipY + 4);
     ctx.closePath();
     ctx.fill();
+  } else if (cfg.tailStyle === 'ribbon_feathers') {
+    // Epidexipteryx 4 long flowing ribbon tail feathers
+    ctx.strokeStyle = cfg.accentColor;
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    for (let r = 0; r < 4; r++) {
+      const yOff = (r - 1.5) * 9;
+      ctx.beginPath();
+      ctx.moveTo(hipX - tailLen + 28, tailTipY);
+      ctx.quadraticCurveTo(
+        hipX - tailLen - 16,
+        tailTipY + yOff * 0.6 + pose.tailSway * 5,
+        hipX - tailLen - 52,
+        tailTipY + yOff * 1.4 - pose.tailSway * 7
+      );
+      ctx.stroke();
+    }
+  } else if (cfg.tailStyle === 'striped_fluffy_tail' && !silhouetteOnly) {
+    // Sinosauropteryx ginger-and-white banded fluffy tail
+    for (let b = 0; b < 6; b++) {
+      const bx = hipX - 24 - b * 20;
+      const by = hipY - 5 + pose.tailSway * 3;
+      ctx.fillStyle = b % 2 === 0 ? cfg.accentColor : cfg.secondaryColor;
+      ctx.beginPath();
+      ctx.ellipse(bx, by, 7, 10 - b * 0.8, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
 
-  // Back Sail / Hip Fin (behind torso edge)
+  // Back Sail / Hip Fin / Spine Ridge / Gliding Wings (behind torso edge)
   if (cfg.backFeature === 'semicircular_sail') {
     // Spinosaurus giant semicircular sail
     ctx.save();
@@ -648,6 +727,29 @@ function drawTheropod(
       }
     }
     ctx.restore();
+  } else if (cfg.backFeature === 'low_back_sail') {
+    // Suchomimus low elongated sail over back and hips
+    ctx.save();
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(hipX - 36, hipY - torsoH * 0.32);
+    ctx.quadraticCurveTo((hipX + shoulderX) * 0.45, -46, shoulderX + 10, shoulderY - torsoH * 0.35);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else if (cfg.backFeature === 'high_spine_ridge') {
+    // Acrocanthosaurus tall neural-spine ridge down neck, back, and tail
+    ctx.save();
+    ctx.fillStyle = darkenHex(cfg.accentColor, 0.12);
+    ctx.beginPath();
+    ctx.moveTo(hipX - 58, hipY - 14);
+    ctx.quadraticCurveTo(hipX - 6, hipY - torsoH * 0.96, shoulderX + 12, shoulderY - torsoH * 0.85);
+    ctx.lineTo(headX - 18, headY - 8);
+    ctx.lineTo(shoulderX + 6, shoulderY - torsoH * 0.36);
+    ctx.lineTo(hipX - 10, hipY - torsoH * 0.32);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   } else if (cfg.backFeature === 'shark_fin_hip') {
     // Concavenator narrow shark-fin hump over hips
     ctx.save();
@@ -658,6 +760,31 @@ function drawTheropod(
     ctx.lineTo(hipX + 18, hipY - torsoH * 0.36);
     ctx.closePath();
     ctx.fill();
+    ctx.restore();
+  } else if (cfg.backFeature === 'four_wings') {
+    // Microraptor / Archaeopteryx feathered wing & leg-wing spread
+    ctx.save();
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(shoulderX, shoulderY - 8);
+    ctx.quadraticCurveTo(shoulderX - 24, shoulderY - 48, hipX - 6, hipY - 12);
+    ctx.lineTo(shoulderX + 6, shoulderY + 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else if (cfg.backFeature === 'bat_wings') {
+    // Yi leathery bat-like gliding wing membrane
+    ctx.save();
+    ctx.fillStyle = darkenHex(cfg.accentColor, 0.25);
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(shoulderX + 12, shoulderY + 6);
+    ctx.lineTo(shoulderX + 38, shoulderY - 26);
+    ctx.quadraticCurveTo(shoulderX + 16, shoulderY + 28, hipX - 4, hipY + 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -785,14 +912,36 @@ function drawTheropodHead(
     ctx.quadraticCurveTo(18, -skullH * 0.45 - 6, 14, -skullH * 0.42);
     ctx.closePath();
     ctx.fill();
-  } else if (cfg.headFeature === 'parrot_crest') {
-    // Oviraptor rounded helmet crest
+  } else if (cfg.headFeature === 'parrot_crest' || cfg.headFeature === 'cassowary_crest') {
+    // Oviraptor / Citipati / Gigantoraptor / Anzu rounded or tall cassowary crest
+    const hBoost = cfg.headFeature === 'cassowary_crest' ? 36 : 24;
     ctx.fillStyle = cfg.accentColor;
     ctx.beginPath();
     ctx.moveTo(-8, -skullH * 0.35);
-    ctx.quadraticCurveTo(6, -skullH * 0.45 - 24, 24, -skullH * 0.25);
+    ctx.quadraticCurveTo(6, -skullH * 0.45 - hBoost, 26, -skullH * 0.25);
     ctx.closePath();
     ctx.fill();
+  } else if (cfg.headFeature === 'single_snout_crest') {
+    // Monolophosaurus single hollow crest along snout
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(2, -skullH * 0.45);
+    ctx.lineTo(8, -skullH * 0.45 - 18);
+    ctx.lineTo(snoutLen * 0.78, -skullH * 0.38 - 12);
+    ctx.lineTo(snoutLen * 0.84, -skullH * 0.34);
+    ctx.closePath();
+    ctx.fill();
+  } else if (cfg.headFeature === 'single_skull_horn') {
+    // Majungasaurus single rounded horn bump atop skull
+    ctx.fillStyle = '#fef3c7';
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-2, -skullH * 0.45);
+    ctx.quadraticCurveTo(4, -skullH * 0.45 - 15, 11, -skullH * 0.44);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   } else if (cfg.headFeature === 'bull_horns') {
     // Carnotaurus prominent bull horns
     ctx.fillStyle = '#fef3c7';
@@ -907,6 +1056,17 @@ function drawTheropodHead(
     }
   }
 
+  // Buck teeth for Incisivosaurus
+  if (!silhouetteOnly && cfg.headFeature === 'buck_teeth') {
+    ctx.fillStyle = '#fefce8';
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(snoutLen - 10, 4, 6, 9, 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
   if (!silhouetteOnly) {
     drawEye(ctx, 5, -skullH * 0.2, 4.4, cfg.accentColor, pose.blink);
   }
@@ -948,6 +1108,27 @@ function drawSauropod(
   ctx.quadraticCurveTo(hipX - tailLen * 0.45, hipY + 8 + pose.tailSway * 3, hipX + 8, hipY + 16);
   ctx.closePath();
   ctx.fill();
+
+  if (cfg.tailStyle === 'sauropod_club') {
+    // Shunosaurus spiked bony tail club
+    ctx.fillStyle = darkenHex(cfg.accentColor, 0.15);
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(hipX - tailLen - 4, tailTipY, 16, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fef3c7';
+    for (let sp = -1; sp <= 1; sp += 2) {
+      ctx.beginPath();
+      ctx.moveTo(hipX - tailLen - 6, tailTipY + sp * 9);
+      ctx.lineTo(hipX - tailLen - 10, tailTipY + sp * 22);
+      ctx.lineTo(hipX - tailLen + 2, tailTipY + sp * 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
   ctx.restore();
 
   // Neck geometry
@@ -1300,6 +1481,61 @@ function drawCeratopsian(
     ctx.lineTo(-32, -44);
     ctx.closePath();
     ctx.fill();
+  } else if (hf === 'devil_frill_horns') {
+    // Diabloceratops / Machairoceratops two tall spikes shooting up/forward from top of frill
+    ctx.fillStyle = '#fef3c7';
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-36, -42);
+    ctx.quadraticCurveTo(-48, -76, -32, -88);
+    ctx.quadraticCurveTo(-30, -64, -24, -44);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-24, -44);
+    ctx.quadraticCurveTo(-30, -74, -14, -84);
+    ctx.quadraticCurveTo(-16, -62, -14, -42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (hf === 'five_point_frill') {
+    // Pentaceratops / Regaliceratops crown plates around frill rim
+    ctx.fillStyle = '#fef3c7';
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1.3;
+    const angles = [-2.5, -2.05, -1.6, -1.15];
+    for (const a of angles) {
+      const bx = -22 + Math.cos(a) * 28;
+      const by = -14 + Math.sin(a) * 30;
+      const tx = -22 + Math.cos(a) * 44;
+      const ty = -14 + Math.sin(a) * 46;
+      ctx.beginPath();
+      ctx.moveTo(bx - 5, by + 4);
+      ctx.lineTo(tx, ty);
+      ctx.lineTo(bx + 5, by - 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (hf === 'medusa_side_hooks') {
+    // Medusaceratops / Sinoceratops sideways curling snake-hooks
+    ctx.fillStyle = '#fef3c7';
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 6; i++) {
+      const t = i / 5;
+      const hx0 = -50 + t * 44;
+      const hy0 = -28 - Math.sin(t * Math.PI) * 18;
+      ctx.beginPath();
+      ctx.moveTo(hx0 - 3, hy0);
+      ctx.quadraticCurveTo(hx0 - 16, hy0 - 12, hx0 - 20, hy0 + 4);
+      ctx.quadraticCurveTo(hx0 - 10, hy0 - 3, hx0 + 3, hy0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 
   // Skull & Beak
@@ -1328,7 +1564,11 @@ function drawCeratopsian(
   ctx.strokeStyle = '#1f2937';
   ctx.lineWidth = 1.5;
 
-  if (hf === 'tricera_horns' || hf === 'toro_giant_frill') {
+  if (
+    hf === 'tricera_horns' ||
+    hf === 'toro_giant_frill' ||
+    hf === 'five_point_frill'
+  ) {
     // Far brow horn (3/4 perspective) + near brow horn + short nose horn
     ctx.save();
     ctx.fillStyle = '#e7d9b4';
@@ -1353,6 +1593,31 @@ function drawCeratopsian(
     ctx.moveTo(32, -5);
     ctx.lineTo(44, -18);
     ctx.lineTo(40, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (hf === 'bottle_opener_horn') {
+    // Einiosaurus forward-curving bottle-opener nose horn
+    ctx.beginPath();
+    ctx.moveTo(26, -5);
+    ctx.bezierCurveTo(34, -34, 54, -26, 56, -4);
+    ctx.bezierCurveTo(46, -18, 36, -16, 36, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (hf === 'devil_frill_horns' || hf === 'medusa_side_hooks') {
+    // Short nose horn + medium brow horn
+    ctx.beginPath();
+    ctx.moveTo(28, -5);
+    ctx.lineTo(42, -24);
+    ctx.lineTo(38, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(8, -12);
+    ctx.quadraticCurveTo(24, -26, 40, -20);
+    ctx.quadraticCurveTo(22, -16, 12, -6);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
@@ -1527,6 +1792,27 @@ function drawStegosaur(
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
+      } else if (cfg.backFeature === 'flat_rect_plates') {
+        // Wuerhosaurus low, broad rectangular plates
+        const baseH = 17 + Math.sin(t * Math.PI) * 8;
+        const ph = isBackRow ? baseH * 0.88 : baseH;
+        const pw = 14;
+        ctx.beginPath();
+        ctx.roundRect(px - pw * 0.7, py - ph, pw * 1.4, ph + 4, 4);
+        ctx.fill();
+        ctx.stroke();
+      } else if (cfg.backFeature === 'pointed_plates') {
+        // Tuojiangosaurus / Chungkingosaurus tall pointed triangular plates
+        const baseH = 26 + Math.sin(t * Math.PI) * 16;
+        const ph = isBackRow ? baseH * 0.88 : baseH;
+        const pw = 10;
+        ctx.beginPath();
+        ctx.moveTo(px - pw * 0.65, py + 4);
+        ctx.lineTo(px, py - ph);
+        ctx.lineTo(px + pw * 0.65, py + 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
       } else {
         const baseH =
           cfg.backFeature === 'kite_plates'
@@ -1558,13 +1844,19 @@ function drawStegosaur(
   drawPlateRow(true);
   drawPlateRow(false);
 
-  // Kentrosaurus shoulder spike
-  if (cfg.backFeature === 'plates_to_spikes') {
+  // Kentrosaurus / Gigantspinosaurus shoulder spike
+  if (cfg.backFeature === 'plates_to_spikes' || cfg.backFeature === 'giant_shoulder_spikes') {
+    const isGiant = cfg.backFeature === 'giant_shoulder_spikes';
     ctx.fillStyle = '#fef3c7';
     ctx.strokeStyle = '#1f2937';
     ctx.beginPath();
     ctx.moveTo(shoulderX - 2, shoulderY - 4);
-    ctx.lineTo(shoulderX - 24, shoulderY - 26);
+    ctx.quadraticCurveTo(
+      shoulderX - (isGiant ? 28 : 14),
+      shoulderY - (isGiant ? 34 : 16),
+      shoulderX - (isGiant ? 48 : 24),
+      shoulderY - (isGiant ? 44 : 26)
+    );
     ctx.lineTo(shoulderX + 6, shoulderY + 4);
     ctx.closePath();
     ctx.fill();
@@ -1684,14 +1976,18 @@ function drawAnkylosaur(
     ctx.stroke();
   }
 
-  // Edmontonia large forward-pointing shoulder spikes
-  if (cfg.backFeature === 'shoulder_spikes') {
+  // Edmontonia / Sauropelta / Polacanthus shoulder & hip spikes
+  if (
+    cfg.backFeature === 'shoulder_spikes' ||
+    cfg.backFeature === 'giant_shoulder_spikes'
+  ) {
+    const reach = cfg.backFeature === 'giant_shoulder_spikes' ? 58 : 42;
     ctx.fillStyle = '#fef3c7';
     ctx.strokeStyle = '#1f2937';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(shoulderX + 8, cy - 6);
-    ctx.lineTo(shoulderX + 46, cy - 22);
+    ctx.lineTo(shoulderX + reach, cy - 26);
     ctx.lineTo(shoulderX + 18, cy + 4);
     ctx.closePath();
     ctx.fill();
@@ -1699,11 +1995,26 @@ function drawAnkylosaur(
 
     ctx.beginPath();
     ctx.moveTo(shoulderX + 2, cy + 4);
-    ctx.lineTo(shoulderX + 38, cy - 4);
+    ctx.lineTo(shoulderX + reach - 8, cy - 6);
     ctx.lineTo(shoulderX + 12, cy + 12);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+  } else if (cfg.backFeature === 'hip_shield_spikes') {
+    ctx.fillStyle = '#fef3c7';
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1.4;
+    for (let s = 0; s < 4; s++) {
+      const sx = hipX - 18 + s * 16;
+      const sy = cy - 18;
+      ctx.beginPath();
+      ctx.moveTo(sx - 4, sy);
+      ctx.lineTo(sx - 8, sy - 20);
+      ctx.lineTo(sx + 5, sy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 
   if (!silhouetteOnly) {
@@ -1766,7 +2077,7 @@ function drawPachycephalosaur(
   drawBipedalLeg(ctx, hipX + 10, hipY + 8, GROUND_Y, darkenHex(cfg.primaryColor, 0.34), 22, 'normal');
   drawTheropodArm(ctx, shoulderX + 4, shoulderY + 12, cfg, darkenHex(cfg.primaryColor, 0.34));
 
-  // Stiff horizontal tail
+  // Stiff horizontal tail (+ optional bristles on Psittacosaurus/Pegomastax)
   ctx.save();
   ctx.fillStyle = cfg.primaryColor;
   ctx.beginPath();
@@ -1775,7 +2086,36 @@ function drawPachycephalosaur(
   ctx.lineTo(hipX + 8, hipY + 14);
   ctx.closePath();
   ctx.fill();
+
+  if (cfg.tailStyle === 'bristle_tail') {
+    ctx.strokeStyle = cfg.accentColor;
+    ctx.lineWidth = 2;
+    for (let b = 0; b < 8; b++) {
+      const bx = hipX - 40 - b * 12;
+      const by = hipY - 11 + pose.tailSway * 2;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx - 8, by - 22);
+      ctx.stroke();
+    }
+  }
   ctx.restore();
+
+  // Pegomastax porcupine quills along back
+  if (cfg.backFeature === 'porcupine_quills') {
+    ctx.save();
+    ctx.strokeStyle = cfg.accentColor;
+    ctx.lineWidth = 2.2;
+    for (let q = 0; q < 9; q++) {
+      const qx = hipX - 4 + q * 6;
+      const qy = hipY - 14 - Math.sin((q / 8) * Math.PI) * 8;
+      ctx.beginPath();
+      ctx.moveTo(qx, qy);
+      ctx.lineTo(qx - 10, qy - 18);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   // Torso & Neck
   const headX = 76;
@@ -1804,8 +2144,8 @@ function drawPachycephalosaur(
   ctx.translate(headX, headY);
   ctx.rotate(pose.headTilt);
 
-  // Stygimoloch crown of long backward spikes
-  if (cfg.headFeature === 'stygi_crown_spikes') {
+  // Stygimoloch crown or Dracorex flat dragon spikes
+  if (cfg.headFeature === 'stygi_crown_spikes' || cfg.headFeature === 'dragon_flat_spikes') {
     ctx.fillStyle = '#fef3c7';
     ctx.strokeStyle = '#1f2937';
     ctx.lineWidth = 1.4;
@@ -1835,15 +2175,17 @@ function drawPachycephalosaur(
   ctx.closePath();
   ctx.fill();
 
-  // Thick solid bone dome!
-  ctx.fillStyle = lightenHex(cfg.accentColor, 0.15);
-  ctx.strokeStyle = darkenHex(cfg.primaryColor, 0.4);
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.ellipse(2, -11, 18, 15, 0.12, Math.PI * 0.95, Math.PI * 2.05);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+  // Solid bone dome (omit dome for flat-skulled Dracorex / Homalocephale)
+  if (cfg.headFeature !== 'dragon_flat_spikes' && cfg.headStyle === 'dome_head') {
+    ctx.fillStyle = lightenHex(cfg.accentColor, 0.15);
+    ctx.strokeStyle = darkenHex(cfg.primaryColor, 0.4);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(2, -11, 18, 15, 0.12, Math.PI * 0.95, Math.PI * 2.05);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
 
   // Pachycephalosaurus ring of bony knobs
   if (cfg.headFeature === 'pachy_knobs') {
@@ -1894,7 +2236,7 @@ function drawHadrosaur(
   ctx.fill();
   ctx.restore();
 
-  // Ouranosaurus tall rectangular spine sail
+  // Ouranosaurus rectangular sail or Hypacrosaurus high spine ridge
   if (cfg.backFeature === 'rectangular_sail') {
     ctx.save();
     ctx.fillStyle = cfg.accentColor;
@@ -1908,6 +2250,15 @@ function drawHadrosaur(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
+  } else if (cfg.backFeature === 'high_spine_ridge') {
+    ctx.save();
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(hipX - 30, hipY - 18);
+    ctx.quadraticCurveTo((hipX + shoulderX) * 0.5, -36, shoulderX + 14, shoulderY - 14);
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
   }
 
@@ -1977,6 +2328,35 @@ function drawHadrosaur(
     ctx.moveTo(-2, -10);
     ctx.lineTo(-26, -26);
     ctx.lineTo(-6, -3);
+    ctx.closePath();
+    ctx.fill();
+  } else if (cfg.headFeature === 'unicorn_crest') {
+    // Tsintaosaurus tall forward-leaning unicorn spike crest
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(2, -10);
+    ctx.lineTo(14, -46);
+    ctx.lineTo(22, -42);
+    ctx.lineTo(12, -8);
+    ctx.closePath();
+    ctx.fill();
+  } else if (cfg.headFeature === 'straight_spike_crest') {
+    // Saurolophus straight backward-pointing spike crest
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(2, -10);
+    ctx.lineTo(-34, -30);
+    ctx.lineTo(-30, -22);
+    ctx.lineTo(8, -4);
+    ctx.closePath();
+    ctx.fill();
+  } else if (cfg.headFeature === 'roman_nose_arch') {
+    // Gryposaurus / Kritosaurus / Muttaburrasaurus prominent Roman-nose arch
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(10, -8);
+    ctx.quadraticCurveTo(24, -22, 38, -2);
+    ctx.lineTo(14, -2);
     ctx.closePath();
     ctx.fill();
   }

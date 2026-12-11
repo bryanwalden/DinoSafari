@@ -18,9 +18,20 @@ const UI_FALLBACK_LINES: Record<UIClipName, string> = {
   retry_1: 'good try, mate! have another close look!',
   retry_2: 'not quite that one! check out its head and tail!',
   retry_3: 'close! listen to the choices again and give it another crack!',
+  wrong_prefix: "good try, mate! that one's",
+  wrong_suffix: 'have another close look!',
+  rank_up: 'ripper job, explorer! you just reached a brand new safari rank!',
 };
 
-export type UIClipName = 'welcome' | 'rustle' | 'retry_1' | 'retry_2' | 'retry_3';
+export type UIClipName =
+  | 'welcome'
+  | 'rustle'
+  | 'retry_1'
+  | 'retry_2'
+  | 'retry_3'
+  | 'wrong_prefix'
+  | 'wrong_suffix'
+  | 'rank_up';
 
 function clearTimers(): void {
   if (typeof window === 'undefined') return;
@@ -178,7 +189,16 @@ function getOrCreateAudio(url: string): HTMLAudioElement | null {
 
 export function preloadUIAudio(): void {
   if (typeof Audio === 'undefined') return;
-  const clips: UIClipName[] = ['welcome', 'rustle', 'retry_1', 'retry_2', 'retry_3'];
+  const clips: UIClipName[] = [
+    'welcome',
+    'rustle',
+    'retry_1',
+    'retry_2',
+    'retry_3',
+    'wrong_prefix',
+    'wrong_suffix',
+    'rank_up',
+  ];
   for (const name of clips) {
     const audio = getOrCreateAudio(`${AUDIO_BASE}/ui/${name}.mp3`);
     audio?.load();
@@ -194,6 +214,8 @@ export function preloadEncounterAudio(choiceIds: string[], targetId: string): vo
   if (targetId) {
     const factAudio = getOrCreateAudio(`${AUDIO_BASE}/facts/${targetId}.mp3`);
     factAudio?.load();
+    const clueAudio = getOrCreateAudio(`${AUDIO_BASE}/clues/${targetId}.mp3`);
+    clueAudio?.load();
   }
 }
 
@@ -290,7 +312,14 @@ function playAudioClip(
       resolve();
     };
 
-    const fallbackToTTS = () => {
+    const finishAborted = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+
+    const fallbackToTTS = (reason: unknown) => {
       if (settled) return;
       settled = true;
       cleanup();
@@ -298,7 +327,14 @@ function playAudioClip(
         resolve();
         return;
       }
-      void speakFallbackUtterance(fallbackText, runId, started ? undefined : onStart, onEnd, watchdogMs).then(resolve);
+      console.warn('[DinoSafari Audio Fallback]', url, reason);
+      void speakFallbackUtterance(
+        fallbackText,
+        runId,
+        started ? undefined : onStart,
+        onEnd,
+        watchdogMs
+      ).then(resolve);
     };
 
     try {
@@ -316,7 +352,13 @@ function playAudioClip(
       onStart?.();
     };
     audio.onended = finishSuccess;
-    audio.onerror = fallbackToTTS;
+    audio.onerror = () => {
+      if (runId !== currentRunId) {
+        finishAborted();
+        return;
+      }
+      fallbackToTTS(audio.error || 'media error');
+    };
 
     addTimer(() => {
       if (!settled) {
@@ -327,10 +369,22 @@ function playAudioClip(
     try {
       const playPromise = audio.play();
       if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(fallbackToTTS);
+        playPromise.catch((err: unknown) => {
+          const isAbort =
+            err instanceof Error && err.name === 'AbortError';
+          if (isAbort || runId !== currentRunId) {
+            finishAborted();
+            return;
+          }
+          fallbackToTTS(err);
+        });
       }
-    } catch {
-      fallbackToTTS();
+    } catch (err) {
+      if (runId !== currentRunId) {
+        finishAborted();
+      } else {
+        fallbackToTTS(err);
+      }
     }
   });
 }
@@ -503,6 +557,145 @@ export function speakRetryFeedback(options: {
   const clip = retryClips[retryCycleIndex % retryClips.length];
   retryCycleIndex++;
   return speakUI(clip, options);
+}
+
+export interface QueuedAudioItem {
+  relPath: string;
+  fallbackText: string;
+  gapAfterMs?: number;
+  watchdogMs?: number;
+}
+
+function playAudioSequence(
+  items: QueuedAudioItem[],
+  runId: number,
+  options: {
+    onStart?: () => void;
+    onEnd?: () => void;
+  }
+): Promise<void> {
+  const { onStart, onEnd } = options;
+  if (items.length === 0) {
+    if (runId === currentRunId) onEnd?.();
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => {
+    let startedNotified = false;
+
+    const runStep = (idx: number) => {
+      if (runId !== currentRunId) {
+        resolve();
+        return;
+      }
+      if (idx >= items.length) {
+        onEnd?.();
+        resolve();
+        return;
+      }
+
+      const item = items[idx];
+      void playAudioClip(item.relPath, item.fallbackText, runId, {
+        watchdogMs: item.watchdogMs ?? 7000,
+        onStart: () => {
+          if (!startedNotified && runId === currentRunId) {
+            startedNotified = true;
+            onStart?.();
+          }
+        },
+        onEnd: () => {
+          if (runId !== currentRunId) {
+            resolve();
+            return;
+          }
+          const gap = item.gapAfterMs ?? 60;
+          if (gap > 0 && idx < items.length - 1) {
+            addTimer(() => runStep(idx + 1), gap);
+          } else {
+            runStep(idx + 1);
+          }
+        },
+      });
+    };
+
+    runStep(0);
+  });
+}
+
+export function speakWrongGuessFeedback(
+  wrongOptionId: string,
+  wrongPhonetic: string,
+  options: {
+    muted: boolean;
+    onStart?: () => void;
+    onEnd?: () => void;
+  }
+): Promise<void> {
+  stopSpeech();
+  const runId = currentRunId;
+  const { muted, onStart, onEnd } = options;
+
+  if (muted) {
+    onStart?.();
+    return new Promise((resolve) => {
+      addTimer(() => {
+        if (runId === currentRunId) onEnd?.();
+        resolve();
+      }, 950);
+    });
+  }
+
+  return playAudioSequence(
+    [
+      {
+        relPath: 'ui/wrong_prefix.mp3',
+        fallbackText: UI_FALLBACK_LINES.wrong_prefix,
+        gapAfterMs: 40,
+      },
+      {
+        relPath: `names/${wrongOptionId}.mp3`,
+        fallbackText: formatPhoneticForTTS(wrongPhonetic),
+        gapAfterMs: 60,
+      },
+      {
+        relPath: 'ui/wrong_suffix.mp3',
+        fallbackText: UI_FALLBACK_LINES.wrong_suffix,
+        gapAfterMs: 0,
+      },
+    ],
+    runId,
+    { onStart, onEnd }
+  );
+}
+
+export function speakClueFeedback(
+  speciesId: string,
+  fallbackText: string,
+  options: {
+    muted: boolean;
+    onStart?: () => void;
+    onEnd?: () => void;
+  }
+): Promise<void> {
+  stopSpeech();
+  const runId = currentRunId;
+  const { muted, onStart, onEnd } = options;
+
+  if (muted) {
+    onStart?.();
+    return new Promise((resolve) => {
+      addTimer(() => {
+        if (runId === currentRunId) onEnd?.();
+        resolve();
+      }, 1400);
+    });
+  }
+
+  return playAudioClip(`clues/${speciesId}.mp3`, fallbackText, runId, {
+    onStart,
+    onEnd,
+    watchdogMs: 11000,
+  });
 }
 
 export function speakText(

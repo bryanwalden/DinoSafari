@@ -150,17 +150,20 @@ export function getExplorerRank(discoveredCount: number): ExplorerRank {
   const count = Math.max(0, Math.min(DINOSAURS.length, Math.floor(discoveredCount)));
   const progressPct = Math.round((count / DINOSAURS.length) * 100);
 
-  if (count >= 42) {
-    return { title: 'Apex Dino Master', badge: '👑', nextMilestone: 48, progressPct };
+  if (count >= 148) {
+    return { title: 'Apex Dino Master', badge: '👑', nextMilestone: 148, progressPct };
   }
-  if (count >= 30) {
-    return { title: 'Fossil Hunter', badge: '🦴', nextMilestone: 42, progressPct };
+  if (count >= 115) {
+    return { title: 'Dino Legend', badge: '🏆', nextMilestone: 148, progressPct };
   }
-  if (count >= 18) {
-    return { title: 'Jungle Explorer', badge: '🧭', nextMilestone: 30, progressPct };
+  if (count >= 75) {
+    return { title: 'Fossil Hunter', badge: '🦴', nextMilestone: 115, progressPct };
   }
-  if (count >= 8) {
-    return { title: 'Trail Tracker', badge: '🐾', nextMilestone: 18, progressPct };
+  if (count >= 40) {
+    return { title: 'Jungle Explorer', badge: '🧭', nextMilestone: 75, progressPct };
   }
-  return { title: 'Hatchling Spotter', badge: '🥚', nextMilestone: 8, progressPct };
+  if (count >= 15) {
+    return { title: 'Trail Tracker', badge: '🐾', nextMilestone: 40, progressPct };
+  }
+  return { title: 'Hatchling Spotter', badge: '🥚', nextMilestone: 15, progressPct };
 }

@@ -36,7 +36,11 @@ export type TailStyle =
   | 'thagomizer_4'
   | 'club'
   | 'short_compact'
-  | 'feathered_fan';
+  | 'feathered_fan'
+  | 'sauropod_club'
+  | 'bristle_tail'
+  | 'ribbon_feathers'
+  | 'striped_fluffy_tail';
 
 export type HeadStyle =
   | 'boxy'
@@ -76,7 +80,19 @@ export type HeadFeature =
   | 'micro_smooth_dome'
   | 'para_trombone'
   | 'corytho_helmet'
-  | 'lambeo_hatchet';
+  | 'lambeo_hatchet'
+  | 'single_skull_horn'
+  | 'single_snout_crest'
+  | 'bottle_opener_horn'
+  | 'devil_frill_horns'
+  | 'five_point_frill'
+  | 'medusa_side_hooks'
+  | 'dragon_flat_spikes'
+  | 'unicorn_crest'
+  | 'straight_spike_crest'
+  | 'roman_nose_arch'
+  | 'cassowary_crest'
+  | 'buck_teeth';
 
 export type BackFeature =
   | 'none'
@@ -91,7 +107,16 @@ export type BackFeature =
   | 'shoulder_spikes'
   | 'rectangular_sail'
   | 'tall_back_hump'
-  | 'feathered';
+  | 'feathered'
+  | 'high_spine_ridge'
+  | 'low_back_sail'
+  | 'flat_rect_plates'
+  | 'pointed_plates'
+  | 'giant_shoulder_spikes'
+  | 'hip_shield_spikes'
+  | 'bat_wings'
+  | 'four_wings'
+  | 'porcupine_quills';
 
 export type ArmStyle =
   | 'tiny_two'
@@ -192,7 +217,10 @@ export const GROUP_META: Record<
   },
 };
 
-export const DINOSAURS: Dinosaur[] = [
+import { EXTRA_DINOSAURS_A } from './dinosaursExtraA';
+import { EXTRA_DINOSAURS_B } from './dinosaursExtraB';
+
+export const CORE_DINOSAURS: Dinosaur[] = [
   // =========================================================================
   // 1–12: CARNIVORES
   // =========================================================================
@@ -1416,4 +1444,10 @@ export const DINOSAURS: Dinosaur[] = [
       bellyColor: '#edd0de',
     },
   },
+];
+
+export const DINOSAURS: Dinosaur[] = [
+  ...CORE_DINOSAURS,
+  ...EXTRA_DINOSAURS_A,
+  ...EXTRA_DINOSAURS_B,
 ];

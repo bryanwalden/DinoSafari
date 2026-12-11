@@ -21,7 +21,11 @@ PITCH = "-2Hz"
 MIN_VALID_BYTES = 2048
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-DINOSAURS_TS = ROOT_DIR / "src" / "data" / "dinosaurs.ts"
+DATA_FILES = [
+    ROOT_DIR / "src" / "data" / "dinosaurs.ts",
+    ROOT_DIR / "src" / "data" / "dinosaursExtraA.ts",
+    ROOT_DIR / "src" / "data" / "dinosaursExtraB.ts",
+]
 OUT_ROOT = ROOT_DIR / "public" / "audio" / "dino-safari"
 
 PRAISE_OPENERS = [
@@ -37,6 +41,9 @@ UI_CLIPS: dict[str, str] = {
     "retry_1": "Good try, mate! Have another close look!",
     "retry_2": "Not quite that one! Check out its head and tail!",
     "retry_3": "Close! Listen to the choices again and give it another crack!",
+    "wrong_prefix": "Good try, mate! That one's",
+    "wrong_suffix": "Have another close look!",
+    "rank_up": "Ripper job, explorer! You just reached a brand new safari rank!",
 }
 
 
@@ -44,43 +51,63 @@ class DinoEntry(TypedDict):
     id: str
     name: str
     phonetic: str
+    clue: str
     fact: str
 
 
-def parse_dinosaurs(ts_path: Path) -> list[DinoEntry]:
-    source = ts_path.read_text(encoding="utf-8")
+def parse_dinosaurs(paths: list[Path]) -> list[DinoEntry]:
     pattern = re.compile(
         r"id:\s*'([^']+)'\s*,\s*"
         r"name:\s*'([^']+)'\s*,\s*"
         r"phonetic:\s*'([^']+)'\s*,\s*"
         r"group:\s*'[^']+'\s*,\s*"
-        r"clue:\s*'[^']*'\s*,\s*"
-        r"fact:\s*'([^']+)'\s*,",
+        r"clue:\s*'((?:[^'\\]|\\.)*)'\s*,\s*"
+        r"fact:\s*'((?:[^'\\]|\\.)*)'\s*,",
         re.MULTILINE,
     )
-    matches = pattern.findall(source)
-    entries: list[DinoEntry] = [
-        {"id": m[0], "name": m[1], "phonetic": m[2], "fact": m[3]}
-        for m in matches
-    ]
-    if len(entries) != 48:
+    entries: list[DinoEntry] = []
+    seen_ids: set[str] = set()
+    for ts_path in paths:
+        source = ts_path.read_text(encoding="utf-8")
+        for m in pattern.findall(source):
+            dino_id = m[0]
+            if dino_id in seen_ids:
+                raise RuntimeError(f"Duplicate dinosaur id: {dino_id}")
+            seen_ids.add(dino_id)
+            entries.append(
+                {
+                    "id": dino_id,
+                    "name": m[1],
+                    "phonetic": m[2],
+                    "clue": m[3].replace("\\'", "'"),
+                    "fact": m[4].replace("\\'", "'"),
+                }
+            )
+    if len(entries) != 148:
         raise RuntimeError(
-            f"Expected 48 dinosaur entries in {ts_path}, parsed {len(entries)}"
+            f"Expected 148 dinosaur entries across data files, parsed {len(entries)}"
         )
     return entries
 
 
 def build_fact_script(entry: DinoEntry, idx: int) -> str:
     opener = PRAISE_OPENERS[idx % len(PRAISE_OPENERS)]
-    # Replace the exact dinosaur name inside the fun fact with its smooth phonetic form
     fact_spoken = re.sub(
         rf"\b{re.escape(entry['name'])}\b",
         entry["phonetic"],
         entry["fact"],
     )
-    # Also ensure "T. rex" reads cleanly
     fact_spoken = fact_spoken.replace("T. rex", "tie ranno saurus")
     return f"{opener} That's {entry['phonetic']}! {fact_spoken}"
+
+
+def build_clue_script(entry: DinoEntry) -> str:
+    clue_spoken = re.sub(
+        rf"\b{re.escape(entry['name'])}\b",
+        entry["phonetic"],
+        entry["clue"],
+    )
+    return f"Look closely, mate! {clue_spoken}"
 
 
 async def synthesize_clip(
@@ -88,6 +115,7 @@ async def synthesize_clip(
     text: str,
     dest: Path,
     force: bool,
+    rate: str = RATE,
 ) -> tuple[Path, bool]:
     if not force and dest.exists() and dest.stat().st_size > MIN_VALID_BYTES:
         return dest, False
@@ -102,7 +130,7 @@ async def synthesize_clip(
                 communicate = edge_tts.Communicate(
                     text=text,
                     voice=VOICE,
-                    rate=RATE,
+                    rate=rate,
                     pitch=PITCH,
                 )
                 await communicate.save(str(tmp_dest))
@@ -122,22 +150,29 @@ async def synthesize_clip(
 
 
 async def main_async(force: bool) -> None:
-    dinos = parse_dinosaurs(DINOSAURS_TS)
-    sem = asyncio.Semaphore(4)
+    dinos = parse_dinosaurs(DATA_FILES)
+    sem = asyncio.Semaphore(6)
 
     tasks: list[asyncio.Task[tuple[Path, bool]]] = []
 
     for idx, dino in enumerate(dinos):
         name_path = OUT_ROOT / "names" / f"{dino['id']}.mp3"
         fact_path = OUT_ROOT / "facts" / f"{dino['id']}.mp3"
+        clue_path = OUT_ROOT / "clues" / f"{dino['id']}.mp3"
+        name_rate = "-18%" if len(dino["phonetic"]) <= 5 else RATE
         tasks.append(
             asyncio.create_task(
-                synthesize_clip(sem, dino["phonetic"], name_path, force)
+                synthesize_clip(sem, dino["phonetic"], name_path, force, rate=name_rate)
             )
         )
         tasks.append(
             asyncio.create_task(
                 synthesize_clip(sem, build_fact_script(dino, idx), fact_path, force)
+            )
+        )
+        tasks.append(
+            asyncio.create_task(
+                synthesize_clip(sem, build_clue_script(dino), clue_path, force)
             )
         )
 

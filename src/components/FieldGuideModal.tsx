@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { DINOSAURS, GROUP_META, type DinoGroup, type Dinosaur } from '../data/dinosaurs';
 import { getExplorerRank } from '../data/safariLogic';
 import { drawDinosaur } from './DinoRenderer';
+import { DinoStageView } from './DinoStageView';
 import { speakCorrectFeedback, stopSpeech } from './SpeechEngine';
 
 interface DinoThumbProps {
@@ -12,8 +13,31 @@ interface DinoThumbProps {
 
 const DinoThumb: React.FC<DinoThumbProps> = ({ dino, locked, animateHappy = false }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [inView, setInView] = useState(false);
 
   useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setInView(true);
+          obs.disconnect();
+        }
+      },
+      { rootMargin: '250px' }
+    );
+    obs.observe(canvas);
+    return () => obs.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!inView && !animateHappy) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -54,7 +78,7 @@ const DinoThumb: React.FC<DinoThumbProps> = ({ dino, locked, animateHappy = fals
     };
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [dino, locked, animateHappy]);
+  }, [dino, locked, animateHappy, inView]);
 
   return (
     <canvas
@@ -75,6 +99,10 @@ interface FieldGuideModalProps {
   encounters: Record<string, number>;
   muted: boolean;
   onPlayDinoCall?: (dino: Dinosaur) => void;
+  onFeedSound?: () => void;
+  onRoarSound?: (dino: Dinosaur) => void;
+  onStartDance?: () => void;
+  onStopDance?: () => void;
   onResetProgress?: () => void;
 }
 
@@ -98,6 +126,10 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
   encounters,
   muted,
   onPlayDinoCall,
+  onFeedSound,
+  onRoarSound,
+  onStartDance,
+  onStopDance,
   onResetProgress,
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -105,6 +137,7 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [selectedDino, setSelectedDino] = useState<Dinosaur | null>(null);
 
   // Auto-cancel 2-step reset prompt after 5 seconds
   useEffect(() => {
@@ -122,10 +155,12 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
       dialog.showModal();
     } else if (!isOpen && dialog.open) {
       stopSpeech();
+      onStopDance?.();
       setSpeakingId(null);
+      setSelectedDino(null);
       dialog.close();
     }
-  }, [isOpen]);
+  }, [isOpen, onStopDance]);
 
   // Listen for native close event (Esc, backdrop click, close button)
   useEffect(() => {
@@ -134,7 +169,9 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
 
     const handleClose = () => {
       stopSpeech();
+      onStopDance?.();
       setSpeakingId(null);
+      setSelectedDino(null);
       onClose();
     };
 
@@ -142,7 +179,7 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
     return () => {
       dialog.removeEventListener('close', handleClose);
     };
-  }, [onClose]);
+  }, [onClose, onStopDance]);
 
   // Safari fallback for closedby="any" light dismiss
   useEffect(() => {
@@ -206,14 +243,39 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
     });
   };
 
+  const openStage = (dino: Dinosaur) => {
+    stopSpeech();
+    setSpeakingId(null);
+    setSelectedDino(dino);
+  };
+
   return (
     <dialog
       ref={dialogRef}
       closedby="any"
-      aria-labelledby="field-guide-title"
+      aria-labelledby={selectedDino ? undefined : 'field-guide-title'}
+      aria-label={selectedDino ? `${selectedDino.name} Interactive Stage` : undefined}
       className="field-guide-dialog"
     >
-      <div className="field-guide-shell">
+      {selectedDino ? (
+        <DinoStageView
+          dino={selectedDino}
+          seenCount={encounters[selectedDino.id] || 0}
+          isFirstTry={firstTrySet.has(selectedDino.id)}
+          muted={muted}
+          onBack={() => {
+            stopSpeech();
+            onStopDance?.();
+            setSelectedDino(null);
+          }}
+          onClose={() => dialogRef.current?.close()}
+          onFeedSound={onFeedSound}
+          onRoarSound={onRoarSound}
+          onStartDance={onStartDance}
+          onStopDance={onStopDance}
+        />
+      ) : (
+        <div className="field-guide-shell">
         <div className="field-guide-header">
           <div className="field-guide-title-row">
             <h1 id="field-guide-title" className="field-guide-title">
@@ -305,14 +367,18 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
               <article
                 key={dino.id}
                 className={`guide-card ${isFound ? 'is-unlocked' : 'is-locked'}`}
+                onClick={isFound ? () => openStage(dino) : undefined}
               >
                 <div className="guide-card-art">
                   {isFound ? (
                     <button
                       type="button"
                       className="guide-art-btn"
-                      onClick={() => handleSpeakDino(dino)}
-                      aria-label={`Play ${dino.name} roar and fun fact`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openStage(dino);
+                      }}
+                      aria-label={`Open ${dino.name} interactive stage`}
                     >
                       <DinoThumb dino={dino} locked={false} animateHappy={isSpeaking} />
                     </button>
@@ -347,7 +413,10 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
                         className={`guide-speak-btn ${isSpeaking ? 'is-speaking' : ''}`}
                         aria-label={`Hear ${dino.name} and fun fact`}
                         aria-pressed={isSpeaking}
-                        onClick={() => handleSpeakDino(dino)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSpeakDino(dino);
+                        }}
                       >
                         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
                           <path
@@ -417,7 +486,8 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
             )}
           </div>
         )}
-      </div>
+        </div>
+      )}
     </dialog>
   );
 };
