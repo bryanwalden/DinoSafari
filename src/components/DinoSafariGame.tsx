@@ -12,13 +12,17 @@ import type { DinoMood } from './DinoRenderer';
 import { FieldGuideModal } from './FieldGuideModal';
 import { JungleScene, type ScenePhase } from './JungleCanvas';
 import {
+  playRoarClip,
+  preloadAllRoarAudio,
   preloadEncounterAudio,
+  preloadSpeciesRoar,
   preloadUIAudio,
   speakChoiceSequence,
   speakClueFeedback,
   speakCorrectFeedback,
   speakUI,
   speakWrongGuessFeedback,
+  stopRoar,
   stopSpeech,
   warmSpeechEngine,
 } from './SpeechEngine';
@@ -241,6 +245,7 @@ export const DinoSafariGame: React.FC = () => {
       next.choices.map((c) => c.id),
       next.target.id
     );
+    preloadSpeciesRoar(next.target);
     audioRef.current?.playRustleAlert();
     rustlePromiseRef.current = speakUI('rustle', { muted: progress.muted });
     setPhase('RUSTLE_ALERT');
@@ -305,7 +310,11 @@ export const DinoSafariGame: React.FC = () => {
         };
 
         if (!progress.muted) {
-          audioRef.current?.playDinoCall(next.target);
+          playRoarClip(next.target, {
+            muted: progress.muted,
+            volume: 0.68,
+            onFallback: () => audioRef.current?.playRoarSound(next.target),
+          });
           const rustleWait = rustlePromiseRef.current ?? Promise.resolve();
           void rustleWait.then(() => {
             if (encounterGenRef.current !== myGen) return;
@@ -374,6 +383,7 @@ export const DinoSafariGame: React.FC = () => {
     audioRef.current?.startAmbient();
     warmSpeechEngine();
     preloadUIAudio();
+    preloadAllRoarAudio();
     void speakUI('welcome', { muted: progress.muted });
     setPhase('WALKING');
   }, [progress.muted]);
@@ -392,6 +402,7 @@ export const DinoSafariGame: React.FC = () => {
       if (nextMuted) {
         encounterGenRef.current++;
         stopSpeech();
+        stopRoar();
         audioRef.current?.stopDanceGroove();
         setSpeakingIndex(null);
         setIsReadingSequence(false);
@@ -928,9 +939,21 @@ export const DinoSafariGame: React.FC = () => {
         firstTryIds={progress.firstTryIds}
         encounters={progress.encounters}
         muted={progress.muted}
-        onPlayDinoCall={(dino) => audioRef.current?.playDinoCall(dino)}
+        onPlayDinoCall={(dino) =>
+          playRoarClip(dino, {
+            muted: progress.muted,
+            volume: 0.65,
+            onFallback: () => audioRef.current?.playDinoCall(dino),
+          })
+        }
         onFeedSound={() => audioRef.current?.playFeedSound()}
-        onRoarSound={(dino) => audioRef.current?.playRoarSound(dino)}
+        onRoarSound={(dino) =>
+          playRoarClip(dino, {
+            muted: progress.muted,
+            volume: 0.96,
+            onFallback: () => audioRef.current?.playRoarSound(dino),
+          })
+        }
         onStartDance={() => audioRef.current?.startDanceGroove()}
         onStopDance={() => audioRef.current?.stopDanceGroove()}
         onResetProgress={handleResetProgress}

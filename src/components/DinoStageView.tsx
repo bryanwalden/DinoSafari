@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { GROUP_META, type Dinosaur } from '../data/dinosaurs';
 import { drawDinosaur, type DinoMood } from './DinoRenderer';
-import { speakCorrectFeedback, stopSpeech } from './SpeechEngine';
+import { speakCorrectFeedback, stopRoar, stopSpeech } from './SpeechEngine';
 
 interface DinoStageViewProps {
   dino: Dinosaur;
@@ -251,8 +251,11 @@ export const DinoStageView: React.FC<DinoStageViewProps> = ({
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Sync dance groove with toggle + mute state
+  // Sync dance groove & roar mute state
   useEffect(() => {
+    if (muted) {
+      stopRoar();
+    }
     if (isDancing && !muted) {
       onStartDance?.();
     } else {
@@ -270,6 +273,7 @@ export const DinoStageView: React.FC<DinoStageViewProps> = ({
         burstTimeoutRef.current = null;
       }
       stopSpeech();
+      stopRoar();
       onStopDance?.();
     };
   }, [dino.id, onStopDance]);

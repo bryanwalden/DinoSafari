@@ -1,7 +1,11 @@
+import type { Dinosaur } from '../data/dinosaurs';
+
 // Module-level utterance & audio refs prevent Chromium garbage-collection stalls
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let activeAudio: HTMLAudioElement | null = null;
+let activeRoarAudio: HTMLAudioElement | null = null;
 let currentRunId = 0;
+let roarRunId = 0;
 let pendingTimers: number[] = [];
 let cachedDefaultVoice: SpeechSynthesisVoice | null = null;
 let preferredVoiceURI = '';
@@ -202,6 +206,182 @@ export function preloadUIAudio(): void {
   for (const name of clips) {
     const audio = getOrCreateAudio(`${AUDIO_BASE}/ui/${name}.mp3`);
     audio?.load();
+  }
+}
+
+export const ROAR_CLIP_IDS = [
+  'roar_apex',
+  'roar_raptor',
+  'roar_sauropod',
+  'roar_ceratopsian',
+  'roar_armored',
+  'roar_hadrosaur',
+  'roar_bizarre',
+  'roar_tiny',
+] as const;
+
+export type RoarClipId = (typeof ROAR_CLIP_IDS)[number];
+
+const TINY_ROAR_IDS = new Set([
+  'compsognathus',
+  'microceratus',
+  'yi',
+  'eoraptor',
+  'epidexipteryx',
+  'pegomastax',
+  'archaeopteryx',
+  'microraptor',
+  'sinosauropteryx',
+  'micropachycephalosaurus',
+  'hypsilophodon',
+  'incisivosaurus',
+  'minmi',
+  'psittacosaurus',
+]);
+
+const RAPTOR_ROAR_IDS = new Set([
+  'velociraptor',
+  'deinonychus',
+  'utahraptor',
+  'dromaeosaurus',
+  'dilophosaurus',
+  'coelophysis',
+  'troodon',
+  'herrerasaurus',
+  'monolophosaurus',
+  'ornithomimus',
+  'struthiomimus',
+  'irritator',
+  'sinraptor',
+]);
+
+export function getRoarClipForSpecies(species: Dinosaur): string {
+  let clipId: RoarClipId;
+  if (TINY_ROAR_IDS.has(species.id) || species.visualConfig.scale <= 0.67) {
+    clipId = 'roar_tiny';
+  } else if (species.group === 'carnivore') {
+    clipId = RAPTOR_ROAR_IDS.has(species.id) ? 'roar_raptor' : 'roar_apex';
+  } else if (species.group === 'sauropod') {
+    clipId = 'roar_sauropod';
+  } else if (species.group === 'ceratopsian') {
+    clipId = 'roar_ceratopsian';
+  } else if (species.group === 'armored') {
+    clipId = 'roar_armored';
+  } else if (species.group === 'hadrosaur') {
+    clipId = 'roar_hadrosaur';
+  } else {
+    clipId = 'roar_bizarre';
+  }
+  return `${AUDIO_BASE}/roars/${clipId}.mp3`;
+}
+
+export function preloadAllRoarAudio(): void {
+  if (typeof Audio === 'undefined') return;
+  for (const id of ROAR_CLIP_IDS) {
+    const audio = getOrCreateAudio(`${AUDIO_BASE}/roars/${id}.mp3`);
+    audio?.load();
+  }
+}
+
+export function preloadSpeciesRoar(species: Dinosaur): void {
+  if (typeof Audio === 'undefined') return;
+  const audio = getOrCreateAudio(getRoarClipForSpecies(species));
+  audio?.load();
+}
+
+export function stopRoar(): void {
+  roarRunId++;
+  if (activeRoarAudio) {
+    try {
+      activeRoarAudio.onended = null;
+      activeRoarAudio.onerror = null;
+      activeRoarAudio.pause();
+      activeRoarAudio.currentTime = 0;
+    } catch {
+      // Ignore media reset quirks
+    }
+    activeRoarAudio = null;
+  }
+}
+
+export function playRoarClip(
+  species: Dinosaur,
+  options: {
+    muted: boolean;
+    volume?: number;
+    onFallback?: () => void;
+  }
+): void {
+  const { muted, volume = 0.95, onFallback } = options;
+  if (muted) return;
+
+  stopRoar();
+  const myRoarRun = roarRunId;
+  const url = getRoarClipForSpecies(species);
+  const audio = getOrCreateAudio(url);
+
+  if (!audio) {
+    onFallback?.();
+    return;
+  }
+
+  let handled = false;
+  const triggerFallback = (err: unknown) => {
+    if (handled || myRoarRun !== roarRunId) return;
+    handled = true;
+    audio.onended = null;
+    audio.onerror = null;
+    if (activeRoarAudio === audio) {
+      activeRoarAudio = null;
+    }
+    console.warn('[DinoSafari Roar Fallback]', url, err);
+    onFallback?.();
+  };
+
+  try {
+    audio.pause();
+    audio.currentTime = 0;
+  } catch {
+    // Ignore reset errors on unloaded audio
+  }
+
+  // Slight organic playback-rate variation per roar without pitch preservation
+  const extendedAudio = audio as HTMLAudioElement & {
+    preservesPitch?: boolean;
+    mozPreservesPitch?: boolean;
+    webkitPreservesPitch?: boolean;
+  };
+  extendedAudio.preservesPitch = false;
+  extendedAudio.mozPreservesPitch = false;
+  extendedAudio.webkitPreservesPitch = false;
+  audio.playbackRate = 0.94 + Math.random() * 0.12;
+  audio.volume = Math.max(0, Math.min(1, volume));
+
+  activeRoarAudio = audio;
+  audio.onended = () => {
+    if (activeRoarAudio === audio) {
+      activeRoarAudio = null;
+    }
+  };
+  audio.onerror = () => {
+    triggerFallback(audio.error || new Error('Audio element error'));
+  };
+
+  try {
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch((err: unknown) => {
+        if (myRoarRun !== roarRunId) return;
+        const errName =
+          err && typeof err === 'object' && 'name' in err
+            ? String((err as { name: unknown }).name)
+            : '';
+        if (errName === 'AbortError') return;
+        triggerFallback(err);
+      });
+    }
+  } catch (err) {
+    triggerFallback(err);
   }
 }
 

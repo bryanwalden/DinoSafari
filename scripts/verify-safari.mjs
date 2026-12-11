@@ -29,11 +29,24 @@ try {
     outfile: tmpBundlePath,
   });
 
+  // Bundle SpeechEngine to validate species -> roar clip mapping
+  await esbuild({
+    entryPoints: [path.join(rootDir, 'src/components/SpeechEngine.ts')],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: 'node20',
+    outfile: path.join(rootDir, '.tmp-verify/speechEngine.mjs'),
+  });
+
   const { DINOSAURS } = await import(
     pathToFileURL(path.join(rootDir, '.tmp-verify/dinosaurs.mjs')).href
   );
   const { pickNextEncounter, parseSavedProgress, getExplorerRank } = await import(
     pathToFileURL(tmpBundlePath).href
+  );
+  const { getRoarClipForSpecies, ROAR_CLIP_IDS } = await import(
+    pathToFileURL(path.join(rootDir, '.tmp-verify/speechEngine.mjs')).href
   );
 
   // 1. Validate all 148 dinosaurs
@@ -177,9 +190,29 @@ try {
       assert.ok(fs.existsSync(uiMp3), `Missing UI MP3: ${uiMp3}`);
       assert.ok(fs.statSync(uiMp3).size > 2048, `UI MP3 too small: ${uiMp3}`);
     }
+    for (const roarId of ROAR_CLIP_IDS) {
+      const roarMp3 = path.join(rootAudioBase, 'roars', `${roarId}.mp3`);
+      assert.ok(fs.existsSync(roarMp3), `Missing Roar MP3: ${roarMp3}`);
+      assert.ok(fs.statSync(roarMp3).size > 4096, `Roar MP3 too small: ${roarMp3}`);
+    }
   }
 
-  console.log('Dino Safari verification passed: 148 species, 1000 encounter simulations, 452 neural MP3 clips (public + dist), persistence migration, ranks, and static bundle checks OK.');
+  // Validate every species maps cleanly to one of the 8 roar MP3s & all 8 are used
+  const mappedRoars = new Set();
+  for (const d of DINOSAURS) {
+    const url = getRoarClipForSpecies(d);
+    assert.match(url, /^\/audio\/dino-safari\/roars\/roar_[a-z]+\.mp3$/);
+    const filename = path.basename(url, '.mp3');
+    assert.ok(ROAR_CLIP_IDS.includes(filename), `Unexpected roar mapping for ${d.id}: ${url}`);
+    mappedRoars.add(filename);
+  }
+  assert.equal(
+    mappedRoars.size,
+    ROAR_CLIP_IDS.length,
+    'Every one of the 8 roar clips should be mapped to at least one dinosaur'
+  );
+
+  console.log('Dino Safari verification passed: 148 species, 1000 encounter simulations, 452 neural MP3 clips + 8 roar MP3s (public + dist), persistence migration, ranks, and static bundle checks OK.');
 } finally {
   fs.rmSync(tmpBundlePath, { force: true });
   fs.rmSync(path.join(rootDir, '.tmp-verify'), { recursive: true, force: true });

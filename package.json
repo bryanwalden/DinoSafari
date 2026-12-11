@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "verify": "node scripts/verify-safari.mjs",
     "audio:generate": "python scripts/generate-dino-audio.py",
+    "audio:roars": "python scripts/generate-dino-roars.py",
     "deploy": "wrangler deploy",
     "cf:dev": "wrangler dev"
   },

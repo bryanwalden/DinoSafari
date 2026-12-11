@@ -3,7 +3,7 @@ import { DINOSAURS, GROUP_META, type DinoGroup, type Dinosaur } from '../data/di
 import { getExplorerRank } from '../data/safariLogic';
 import { drawDinosaur } from './DinoRenderer';
 import { DinoStageView } from './DinoStageView';
-import { speakCorrectFeedback, stopSpeech } from './SpeechEngine';
+import { speakCorrectFeedback, stopRoar, stopSpeech } from './SpeechEngine';
 
 interface DinoThumbProps {
   dino: Dinosaur;
@@ -155,6 +155,7 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
       dialog.showModal();
     } else if (!isOpen && dialog.open) {
       stopSpeech();
+      stopRoar();
       onStopDance?.();
       setSpeakingId(null);
       setSelectedDino(null);
@@ -169,6 +170,7 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
 
     const handleClose = () => {
       stopSpeech();
+      stopRoar();
       onStopDance?.();
       setSpeakingId(null);
       setSelectedDino(null);
@@ -231,6 +233,7 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
   const handleSpeakDino = (dino: Dinosaur) => {
     if (speakingId === dino.id) {
       stopSpeech();
+      stopRoar();
       setSpeakingId(null);
       return;
     }
@@ -245,6 +248,7 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
 
   const openStage = (dino: Dinosaur) => {
     stopSpeech();
+    stopRoar();
     setSpeakingId(null);
     setSelectedDino(dino);
   };
@@ -265,6 +269,7 @@ export const FieldGuideModal: React.FC<FieldGuideModalProps> = ({
           muted={muted}
           onBack={() => {
             stopSpeech();
+            stopRoar();
             onStopDance?.();
             setSelectedDino(null);
           }}
